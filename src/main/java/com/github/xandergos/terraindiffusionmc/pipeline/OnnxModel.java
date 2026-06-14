@@ -44,10 +44,18 @@ public final class OnnxModel implements AutoCloseable {
     private static OrtSession activeGpuSession = null;
 
     private final OrtEnvironment env;
-    private final byte[] optimizedModelBytes;
+    /**
+     * Optimized model bytes, retained ONLY when GPU-slot swapping is active
+     * (offload_models=true with a real accelerator), so sessions can be rebuilt
+     * on demand. For persistent CPU/GPU sessions this is freed after load to
+     * avoid retaining hundreds of MB / multiple GB of model weights in RAM.
+     */
+    private byte[] optimizedModelBytes;
+    /** True only when this model uses on-demand GPU-slot session swapping. */
+    private boolean usesGpuSlotSwapping = false;
     private final String name;
-    private OrtSession cpuSession;    // non-null in CPU-only mode
-    private OrtSession gpuSession;    // non-null when offload_models=false
+    private OrtSession cpuSession;    // non-null for a persistent CPU session
+    private OrtSession gpuSession;    // non-null for a persistent GPU session
 
     private static final class OptimizedModelLoadResult {
         private final byte[] modelBytes;
@@ -84,7 +92,9 @@ public final class OnnxModel implements AutoCloseable {
                 initializeModelSession(rebuiltOptimizedModelLoadResult.modelBytes, start);
                 loadedModelBytes = rebuiltOptimizedModelLoadResult.modelBytes;
             }
-            this.optimizedModelBytes = loadedModelBytes;
+            // Only retain the weights in RAM if we will rebuild sessions on demand.
+            // Persistent sessions own their own copy, so the bytes are freed here.
+            this.optimizedModelBytes = usesGpuSlotSwapping ? loadedModelBytes : null;
         } catch (Exception e) {
             throw new RuntimeException("Failed to load ONNX model: " + modelFilePath, e);
         }
@@ -147,22 +157,32 @@ public final class OnnxModel implements AutoCloseable {
      * Loads model sessions for the active inference device configuration.
      */
     private void initializeModelSession(byte[] modelBytes, long startMillis) throws OrtException {
+        // Explicit CPU device: persistent CPU session, never slot-swap.
         if ("cpu".equals(TerrainDiffusionConfig.inferenceDevice())) {
-            try (OrtSession.SessionOptions sessionOptions = new OrtSession.SessionOptions()) {
-                sessionOptions.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT);
-                this.cpuSession = env.createSession(modelBytes, sessionOptions);
-                this.gpuSession = null;
-                setResolvedProviderOnce("CPU");
-                LOG.info("ONNX model '{}' loaded on CPU ({} KB) in {} ms",
-                        name, modelBytes.length / 1024, System.currentTimeMillis() - startMillis);
+            createPersistentCpuSession(modelBytes, startMillis);
+            return;
+        }
+
+        // device is "gpu" or "auto": discover which provider is actually available
+        // by configuring a SessionOptions (addGpuProvider resolves the provider).
+        OrtSession.SessionOptions sessionOptions = new OrtSession.SessionOptions();
+        try {
+            sessionOptions.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT);
+            addGpuProvider(sessionOptions);
+            String provider = resolvedInferenceProvider;
+
+            // No real accelerator (CPU build on Linux/Windows, or GPU build with no
+            // usable device): use a persistent CPU session. CPU sessions don't compete
+            // for VRAM, so slot-swapping would only waste time rebuilding sessions on
+            // every pipeline stage switch (and retain the weights in RAM needlessly).
+            if (provider == null || "CPU".equals(provider)) {
+                createPersistentCpuSession(modelBytes, startMillis);
                 return;
             }
-        }
-        if (!TerrainDiffusionConfig.offloadModels()) {
-            try (OrtSession.SessionOptions sessionOptions = new OrtSession.SessionOptions()) {
-                sessionOptions.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT);
-                addGpuProvider(sessionOptions);
-                if ("CoreML".equals(resolvedInferenceProvider)) {
+
+            // A real accelerator (CUDA / DirectML / CoreML) is available.
+            if (!TerrainDiffusionConfig.offloadModels()) {
+                if ("CoreML".equals(provider)) {
                     throw new OrtException(
                             "inference.offload_models=false is not supported with CoreML. " +
                             "Set inference.offload_models=true in terrain-diffusion-mc.properties.");
@@ -173,11 +193,29 @@ public final class OnnxModel implements AutoCloseable {
                         name, modelBytes.length / 1024, System.currentTimeMillis() - startMillis);
                 return;
             }
+
+            // offload_models=true with a real accelerator: keep only one session in
+            // VRAM at a time. Sessions are rebuilt on demand from the cached weights.
+            this.usesGpuSlotSwapping = true;
+            this.cpuSession = null;
+            this.gpuSession = null;
+            LOG.info("ONNX model '{}' bytes cached in CPU RAM ({} KB) in {} ms",
+                    name, modelBytes.length / 1024, System.currentTimeMillis() - startMillis);
+        } finally {
+            sessionOptions.close();
         }
-        this.cpuSession = null;
-        this.gpuSession = null;
-        LOG.info("ONNX model '{}' bytes cached in CPU RAM ({} KB) in {} ms",
-                name, modelBytes.length / 1024, System.currentTimeMillis() - startMillis);
+    }
+
+    /** Creates a persistent CPU-execution-provider session and frees the cached weights. */
+    private void createPersistentCpuSession(byte[] modelBytes, long startMillis) throws OrtException {
+        try (OrtSession.SessionOptions sessionOptions = new OrtSession.SessionOptions()) {
+            sessionOptions.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT);
+            this.cpuSession = env.createSession(modelBytes, sessionOptions);
+            this.gpuSession = null;
+            setResolvedProviderOnce("CPU");
+            LOG.info("ONNX model '{}' loaded on CPU ({} KB) in {} ms",
+                    name, modelBytes.length / 1024, System.currentTimeMillis() - startMillis);
+        }
     }
 
     private void closeLoadedSessions() {

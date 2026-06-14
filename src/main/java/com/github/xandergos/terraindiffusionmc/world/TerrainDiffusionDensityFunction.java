@@ -13,6 +13,14 @@ public class TerrainDiffusionDensityFunction implements DensityFunction {
 
     public static final CodecHolder<TerrainDiffusionDensityFunction> CODEC_HOLDER = CodecHolder.of(CODEC);
 
+    /**
+     * Region side length and its log2, resolved once. {@code tile_size} is fixed for the
+     * JVM lifetime (config is read once at startup), so re-parsing it from the properties
+     * map on every density sample is pure overhead.
+     */
+    private static final int TILE_SIZE = TerrainDiffusionConfig.tileSize();
+    private static final int TILE_SHIFT = Integer.numberOfTrailingZeros(TILE_SIZE);
+
     @Override
     public double sample(DensityFunction.NoisePos pos) {
         return compute(pos);
@@ -23,8 +31,8 @@ public class TerrainDiffusionDensityFunction implements DensityFunction {
         int z = context.blockZ();
         int y = context.blockY();
 
-        int tileSize = TerrainDiffusionConfig.tileSize();
-        int tileShift = Integer.numberOfTrailingZeros(tileSize);
+        int tileSize = TILE_SIZE;
+        int tileShift = TILE_SHIFT;
 
         int tileX = x >> tileShift;
         int tileZ = z >> tileShift;
@@ -56,8 +64,8 @@ public class TerrainDiffusionDensityFunction implements DensityFunction {
         }
 
         void init(int x, int z) {
-            int tileSize = TerrainDiffusionConfig.tileSize();
-            int tileShift = Integer.numberOfTrailingZeros(tileSize);
+            int tileSize = TILE_SIZE;
+            int tileShift = TILE_SHIFT;
 
             int tileX = x >> tileShift;
             int tileZ = z >> tileShift;

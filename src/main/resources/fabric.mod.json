@@ -28,7 +28,7 @@
     }
   ],
   "depends": {
-    "fabricloader": ">=${loader_version}",
+    "fabricloader": ">=${fabricloader_dep}",
     "fabric": "*",
     "minecraft": "${minecraft_version}"
   }

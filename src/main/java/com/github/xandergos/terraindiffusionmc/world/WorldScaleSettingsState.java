@@ -2,8 +2,10 @@ package com.github.xandergos.terraindiffusionmc.world;
 
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
+import net.minecraft.nbt.NbtCompound;
+import net.minecraft.nbt.NbtOps;
+import net.minecraft.registry.RegistryWrapper;
 import net.minecraft.world.PersistentState;
-import net.minecraft.world.PersistentStateType;
 
 /**
  * Persisted per-world settings for terrain diffusion.
@@ -34,8 +36,18 @@ public final class WorldScaleSettingsState extends PersistentState {
     /**
      * Type descriptor used by the persistent state manager.
      */
-    public static final PersistentStateType<WorldScaleSettingsState> TYPE =
-            new PersistentStateType<>("terrain_diffusion_world_settings", WorldScaleSettingsState::createDefault, CODEC, null);
+    public static final PersistentState.Type<WorldScaleSettingsState> TYPE =
+            new PersistentState.Type<>(
+                    WorldScaleSettingsState::createDefault,
+                    (nbt, lookup) -> CODEC.parse(NbtOps.INSTANCE, nbt).result().orElseGet(WorldScaleSettingsState::createDefault),
+                    null);
+
+    @Override
+    public NbtCompound writeNbt(NbtCompound nbt, RegistryWrapper.WrapperLookup registryLookup) {
+        NbtCompound data = (NbtCompound) CODEC.encodeStart(NbtOps.INSTANCE, this).result().orElseGet(NbtCompound::new);
+        nbt.copyFrom(data);
+        return nbt;
+    }
 
     /**
      * Returns the currently persisted world scale.
