@@ -19,9 +19,14 @@ public final class LaplacianUtils {
         int H = residual.length, W = residual[0].length;
         float[][] lowresUp = bilinearResize(lowres, H, W);
         float[][] result = new float[H][W];
-        for (int r = 0; r < H; r++)
-            for (int c = 0; c < W; c++)
-                result[r][c] = residual[r][c] + lowresUp[r][c];
+        for (int r = 0; r < H; r++) {
+            float[] resRow = result[r];
+            float[] residRow = residual[r];
+            float[] lowresUpRow = lowresUp[r];
+            for (int c = 0; c < W; c++) {
+                resRow[c] = residRow[c] + lowresUpRow[c];
+            }
+        }
         return result;
     }
 
@@ -38,9 +43,14 @@ public final class LaplacianUtils {
         // Step 1: decode with extrapolation
         float[][] lowresUpEx = bilinearResizeExtrapolated(lowres, H, W);
         float[][] decoded = new float[H][W];
-        for (int r = 0; r < H; r++)
-            for (int c = 0; c < W; c++)
-                decoded[r][c] = residual[r][c] + lowresUpEx[r][c];
+        for (int r = 0; r < H; r++) {
+            float[] decRow = decoded[r];
+            float[] residRow = residual[r];
+            float[] lowresUpExRow = lowresUpEx[r];
+            for (int c = 0; c < W; c++) {
+                decRow[c] = residRow[c] + lowresUpExRow[c];
+            }
+        }
 
         // Step 2: laplacian_encode(decoded, lW, sigma)
         // = downsample to (lH, lW), blur, return blurred as new_lowres
@@ -127,9 +137,9 @@ public final class LaplacianUtils {
         float[][] padded = new float[sH + 2][sW + 2];
 
         // Copy interior
-        for (int r = 0; r < sH; r++)
-            for (int c = 0; c < sW; c++)
-                padded[r + 1][c + 1] = src[r][c];
+        for (int r = 0; r < sH; r++) {
+            System.arraycopy(src[r], 0, padded[r + 1], 1, sW);
+        }
 
         // Extrapolate rows
         for (int c = 1; c <= sW; c++) {
@@ -150,9 +160,9 @@ public final class LaplacianUtils {
         int padH = (int) Math.round((double) dstH / sH);
         int padW = (int) Math.round((double) dstW / sW);
         float[][] cropped = new float[dstH][dstW];
-        for (int r = 0; r < dstH; r++)
-            for (int c = 0; c < dstW; c++)
-                cropped[r][c] = resized[r + padH][c + padW];
+        for (int r = 0; r < dstH; r++) {
+            System.arraycopy(resized[r + padH], padW, cropped[r], 0, dstW);
+        }
         return cropped;
     }
 
