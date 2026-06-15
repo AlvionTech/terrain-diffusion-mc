@@ -316,16 +316,19 @@ public final class LocalTerrainProvider {
         float ampF = 70f  * pixelSizeM / NATIVE_RESOLUTION;
 
         for (int r = 0; r < H; r++) {
+            int rowOffset = r * W;
+            float ny = i1 + r;
             for (int c = 0; c < W; c++) {
-                int idx = r * W + c;
+                int idx = rowOffset + c;
                 float e = elevSmooth[idx];
                 if (e < 0f) continue;
 
                 float grad = slopeGradient[idx];
-                float sf = Math.min(1f, grad / normFactor);
+                float sf = grad / normFactor;
+                if (sf > 1f) sf = 1f;
                 sf = sf * sf * (float) Math.sqrt(sf);
 
-                float nx = j1 + c, ny = i1 + r;
+                float nx = j1 + c;
                 elevOut[idx] = e
                         + ELEV_NOISE_COARSE.GetNoise(nx, ny) * ampC * sf
                         + ELEV_NOISE_FINE.GetNoise(nx, ny)   * ampF * sf;
@@ -376,19 +379,40 @@ public final class LocalTerrainProvider {
             for (int r = 0; r < nH; r++)
                 System.arraycopy(climNative, ch * nH * nW + r * nW, chNative[r], 0, nW);
             float[][] chUp = LaplacianUtils.bilinearResize(chNative, upH, upW);
-            for (int r = 0; r < H; r++)
-                for (int c = 0; c < W; c++)
-                    result[ch * H * W + r * W + c] = chUp[cropI1 + r][cropJ1 + c];
+            int chOffset = ch * H * W;
+            for (int r = 0; r < H; r++) {
+                float[] chUpRow = chUp[cropI1 + r];
+                int outOffset = chOffset + r * W;
+                for (int c = 0; c < W; c++) {
+                    result[outOffset + c] = chUpRow[cropJ1 + c];
+                }
+            }
         }
         return result;
     }
 
     private static float[] cropFlat(float[][] src, int r0, int c0, int H, int W, int srcH, int srcW) {
         float[] out = new float[H * W];
+
+        // Pre-calculate column offsets
+        int[] scCache = new int[W];
+        for (int c = 0; c < W; c++) {
+            int sc = c0 + c;
+            if (sc < 0) sc = 0;
+            else if (sc >= srcW) sc = srcW - 1;
+            scCache[c] = sc;
+        }
+
         for (int r = 0; r < H; r++) {
-            int sr = Math.max(0, Math.min(srcH - 1, r0 + r));
-            for (int c = 0; c < W; c++)
-                out[r * W + c] = src[sr][Math.max(0, Math.min(srcW - 1, c0 + c))];
+            int sr = r0 + r;
+            if (sr < 0) sr = 0;
+            else if (sr >= srcH) sr = srcH - 1;
+
+            float[] srcRow = src[sr];
+            int outOffset = r * W;
+            for (int c = 0; c < W; c++) {
+                out[outOffset + c] = srcRow[scCache[c]];
+            }
         }
         return out;
     }
@@ -402,12 +426,24 @@ public final class LocalTerrainProvider {
     private static HeightmapData buildHeightmapData(float[] elevFlat, short[] biomeFlat, int H, int W) {
         short[][] heightmap = new short[H][W];
         short[][] biomeIds  = new short[H][W];
-        for (int r = 0; r < H; r++)
+        for (int r = 0; r < H; r++) {
+            short[] hRow = heightmap[r];
+            short[] bRow = biomeIds[r];
+            int rowOffset = r * W;
             for (int c = 0; c < W; c++) {
-                float e = elevFlat[r * W + c];
-                heightmap[r][c] = (short) Math.max(-32768, Math.min(32767, (int) Math.floor(e)));
-                biomeIds[r][c]  = biomeFlat[r * W + c];
+                int idx = rowOffset + c;
+                float e = elevFlat[idx];
+
+                int eInt = (int) e;
+                if (e < 0 && e != eInt) eInt--;
+
+                if (eInt < -32768) eInt = -32768;
+                else if (eInt > 32767) eInt = 32767;
+
+                hRow[c] = (short) eInt;
+                bRow[c] = biomeFlat[idx];
             }
+        }
         return new HeightmapData(heightmap, biomeIds, W, H);
     }
 }
