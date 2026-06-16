@@ -30,13 +30,6 @@ public final class ReliefMap {
         float[] hsLarge = hillshade(elevLarge, H, W, 315.0, 45.0, resolution);
         float[] hsSmall = hillshade(elevSmall, H, W, 315.0, 45.0, resolution);
 
-        // hillshade = clip(0.75 * hs_large + 0.25 * hs_small, 0, 1)
-        // then power(hillshade, 0.85)
-        float[] hs = new float[H * W];
-        for (int i = 0; i < hs.length; i++) {
-            hs[i] = (float) Math.pow(Math.min(1f, Math.max(0f, 0.75f * hsLarge[i] + 0.25f * hsSmall[i])), 0.85);
-        }
-
         // Elevation colormap for land (terrain cmap, land range mapped to 0.25–1.0)
         float landMin = 0f, landMax = 0f;
         for (float v : elevF) {
@@ -49,34 +42,32 @@ public final class ReliefMap {
         float[] g = new float[H * W];
         float[] b = new float[H * W];
 
-        for (int i = 0; i < H * W; i++) {
-            float land = Math.max(0f, elevF[i]);
-            float norm = (land - landMin) / span;
-            float normCmap = 0.25f + (float) Math.pow(Math.min(1f, Math.max(0f, norm)), 0.7) * 0.75f;
-            float[] rgb = Colormaps.terrain(normCmap);
-            r[i] = rgb[0];
-            g[i] = rgb[1];
-            b[i] = rgb[2];
-        }
-
-        // GDAL-like intensity blend: intensity = 0.35 + 0.65 * hillshade
-        for (int i = 0; i < H * W; i++) {
-            float intensity = 0.35f + 0.65f * hs[i];
-            r[i] = Math.min(1f, Math.max(0f, r[i] * intensity));
-            g[i] = Math.min(1f, Math.max(0f, g[i] * intensity));
-            b[i] = Math.min(1f, Math.max(0f, b[i] * intensity));
-        }
-
-        // Ocean coloring: elev < 0 → depth-based blue gradient
-        // coast_color = [0.68, 0.88, 1.00], deep_color = [0.00, 0.10, 0.45], max_depth = 10000
+        // Fused loop: compute land color + hillshade OR ocean color
         for (int i = 0; i < H * W; i++) {
             float e = elevF[i];
             if (e < 0f) {
+                // Ocean coloring: depth-based blue gradient
+                // coast_color = [0.68, 0.88, 1.00], deep_color = [0.00, 0.10, 0.45], max_depth = 10000
                 float depth = -e;
                 float t = (float) Math.pow(Math.min(1f, depth / 10000f), 0.7);
                 r[i] = (1f - t) * 0.68f + t * 0.00f;
                 g[i] = (1f - t) * 0.88f + t * 0.10f;
                 b[i] = (1f - t) * 1.00f + t * 0.45f;
+            } else {
+                // Land coloring
+                float norm = (e - landMin) / span;
+                float normCmap = 0.25f + (float) Math.pow(Math.min(1f, Math.max(0f, norm)), 0.7) * 0.75f;
+                float[] rgb = Colormaps.terrain(normCmap);
+
+                // hillshade = clip(0.75 * hs_large + 0.25 * hs_small, 0, 1)
+                // then power(hillshade, 0.85)
+                float hs = (float) Math.pow(Math.min(1f, Math.max(0f, 0.75f * hsLarge[i] + 0.25f * hsSmall[i])), 0.85);
+
+                // GDAL-like intensity blend: intensity = 0.35 + 0.65 * hillshade
+                float intensity = 0.35f + 0.65f * hs;
+                r[i] = Math.min(1f, Math.max(0f, rgb[0] * intensity));
+                g[i] = Math.min(1f, Math.max(0f, rgb[1] * intensity));
+                b[i] = Math.min(1f, Math.max(0f, rgb[2] * intensity));
             }
         }
 
@@ -102,19 +93,19 @@ public final class ReliefMap {
                 int idx = r * W + c;
                 // dy = d(src)/d(row)
                 if (r == 0) {
-                    dy[idx] = src[(r + 1) * W + c] - src[r * W + c];
+                    dy[idx] = src[idx + W] - src[idx];
                 } else if (r == H - 1) {
-                    dy[idx] = src[r * W + c] - src[(r - 1) * W + c];
+                    dy[idx] = src[idx] - src[idx - W];
                 } else {
-                    dy[idx] = (src[(r + 1) * W + c] - src[(r - 1) * W + c]) / 2.0;
+                    dy[idx] = (src[idx + W] - src[idx - W]) / 2.0;
                 }
                 // dx = d(src)/d(col)
                 if (c == 0) {
-                    dx[idx] = src[r * W + (c + 1)] - src[r * W + c];
+                    dx[idx] = src[idx + 1] - src[idx];
                 } else if (c == W - 1) {
-                    dx[idx] = src[r * W + c] - src[r * W + (c - 1)];
+                    dx[idx] = src[idx] - src[idx - 1];
                 } else {
-                    dx[idx] = (src[r * W + (c + 1)] - src[r * W + (c - 1)]) / 2.0;
+                    dx[idx] = (src[idx + 1] - src[idx - 1]) / 2.0;
                 }
                 dy[idx] /= divisor;
                 dx[idx] /= divisor;
@@ -145,7 +136,10 @@ public final class ReliefMap {
             for (int c = 0; c < W; c++) {
                 float sum = 0f, weight = 0f;
                 for (int k = -radius; k <= radius; k++) {
-                    int cc = Math.min(W - 1, Math.max(0, c + k));
+                    int cc = c + k;
+                    if (cc < 0) cc = 0;
+                    else if (cc >= W) cc = W - 1;
+
                     float w = kernel[k + radius];
                     sum += src[r * W + cc] * w;
                     weight += w;
@@ -159,7 +153,10 @@ public final class ReliefMap {
             for (int c = 0; c < W; c++) {
                 float sum = 0f, weight = 0f;
                 for (int k = -radius; k <= radius; k++) {
-                    int rr = Math.min(H - 1, Math.max(0, r + k));
+                    int rr = r + k;
+                    if (rr < 0) rr = 0;
+                    else if (rr >= H) rr = H - 1;
+
                     float w = kernel[k + radius];
                     sum += tmp[rr * W + c] * w;
                     weight += w;
