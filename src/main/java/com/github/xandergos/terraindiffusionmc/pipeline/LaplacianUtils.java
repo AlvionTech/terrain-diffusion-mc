@@ -214,13 +214,20 @@ public final class LaplacianUtils {
         float[][] result = new float[H][W];
         for (int r = 0; r < H; r++) {
             float[] resRow = result[r];
+
+            // Cache row references for the current window to avoid repeated 2D array lookups in the inner loop
+            float[][] cachedTmpRows = new float[ks][];
+            for (int ki = 0; ki < ks; ki++) {
+                int rr = r + ki - pad;
+                if (rr < 0) rr = 0;
+                else if (rr >= H) rr = H - 1;
+                cachedTmpRows[ki] = tmp[rr];
+            }
+
             for (int c = 0; c < W; c++) {
                 float sum = 0;
                 for (int ki = 0; ki < ks; ki++) {
-                    int rr = r + ki - pad;
-                    if (rr < 0) rr = 0;
-                    else if (rr >= H) rr = H - 1;
-                    sum += tmp[rr][c] * k[ki];
+                    sum += cachedTmpRows[ki][c] * k[ki];
                 }
                 resRow[c] = sum;
             }
