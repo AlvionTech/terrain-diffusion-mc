@@ -110,8 +110,12 @@ public class TerrainDiffusionBiomeSource extends BiomeSource {
 
         HeightmapData data = LocalTerrainProvider.getInstance().fetchHeightmap(blockStartZ, blockStartX, blockEndZ, blockEndX);
         if (data != null && data.biomeIds != null) {
-            int localX = Math.max(0, Math.min(data.width  - 1, blockX - blockStartX));
-            int localZ = Math.max(0, Math.min(data.height - 1, blockZ - blockStartZ));
+            // Bolt Optimization: Replace Math.max/min with inline if-else for bounds checking
+            // to avoid method call overhead in the high-frequency biome resolution loop.
+            int localX = blockX - blockStartX;
+            if (localX < 0) localX = 0; else if (localX >= data.width) localX = data.width - 1;
+            int localZ = blockZ - blockStartZ;
+            if (localZ < 0) localZ = 0; else if (localZ >= data.height) localZ = data.height - 1;
             RegistryEntry<Biome> entry = biomeIdMap.get(data.biomeIds[localZ][localX]);
             if (entry != null) return entry;
         }
