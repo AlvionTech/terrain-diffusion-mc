@@ -56,9 +56,9 @@ public final class BiomeClassifier {
     public static short[] classify(float[] elev, float[] climate, int i0, int j0,
                                     float[] elevPadded, int H, int W, float pixelSizeM) {
         short[] out = new short[H * W];
-        for (int i = 0; i < H * W; i++) out[i] = PLAINS;
 
         if (climate == null || climate.length < 4 * H * W) {
+            for (int i = 0; i < H * W; i++) out[i] = PLAINS;
             return out;
         }
 
