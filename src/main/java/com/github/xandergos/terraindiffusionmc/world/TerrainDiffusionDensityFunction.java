@@ -91,15 +91,32 @@ public class TerrainDiffusionDensityFunction implements DensityFunction {
         int y = pos.blockY();
         ctx.init(x, z);
 
+        int lastX = Integer.MIN_VALUE;
+        int lastZ = Integer.MIN_VALUE;
+        int lastTargetHeight = 0;
+        boolean lastWasValid = false;
+
         for (int i = 0; i < densities.length; i++) {
             pos = applier.at(i);
             x = pos.blockX();
             z = pos.blockZ();
             y = pos.blockY();
+
+            // Bolt Optimization: Cache the 2D heightmap calculation since Minecraft
+            // typically fills chunks vertically (constant X and Z, changing Y).
+            // This skips tile updates, bounds checking, and 2D array lookups.
+            if (x == lastX && z == lastZ) {
+                densities[i] = lastWasValid ? (lastTargetHeight - y) : -y;
+                continue;
+            }
+
             ctx.update(x, z);
+            lastX = x;
+            lastZ = z;
 
             HeightmapData data = ctx.data;
             if (data == null || data.heightmap == null) {
+                lastWasValid = false;
                 densities[i] = -y;
                 continue;
             }
@@ -109,6 +126,9 @@ public class TerrainDiffusionDensityFunction implements DensityFunction {
 
             int targetHeight = HeightConverter
                 .convertToMinecraftHeight(data.heightmap[localZ][localX]);
+
+            lastTargetHeight = targetHeight;
+            lastWasValid = true;
             densities[i] = targetHeight - y;
         }
     }
