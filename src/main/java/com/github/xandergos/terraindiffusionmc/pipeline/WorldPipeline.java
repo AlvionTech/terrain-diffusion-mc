@@ -488,35 +488,46 @@ public final class WorldPipeline implements AutoCloseable {
         // Residual slice (2, pH, pW)
         FloatTensor resSlice = residual.getSlice(new int[]{0, pi1, pj1}, new int[]{2, pi2, pj2});
         float[][] residualP = new float[pH][pW];
-        for (int r = 0; r < pH; r++)
+        int pxRes = 0;
+        for (int r = 0; r < pH; r++) {
+            float[] resRow = residualP[r];
             for (int c = 0; c < pW; c++) {
-                float w = resSlice.data[pH * pW + r * pW + c];
-                float v = (w > 1e-6f) ? resSlice.data[r * pW + c] / w : 0f;
-                residualP[r][c] = v * RESIDUAL_STD + RESIDUAL_MEAN;
+                float w = resSlice.data[pH * pW + pxRes];
+                float v = (w > 1e-6f) ? resSlice.data[pxRes] / w : 0f;
+                resRow[c] = v * RESIDUAL_STD + RESIDUAL_MEAN;
+                pxRes++;
             }
+        }
 
         // Latent slice (6, lH, lW)
         int lH = pH / lc, lW = pW / lc;
         FloatTensor latSlice = latents.getSlice(
                 new int[]{0, pi1 / lc, pj1 / lc}, new int[]{6, pi2 / lc, pj2 / lc});
         float[][] lowfreqP = new float[lH][lW];
-        for (int r = 0; r < lH; r++)
+        int pxLat = 0;
+        for (int r = 0; r < lH; r++) {
+            float[] lowRow = lowfreqP[r];
             for (int c = 0; c < lW; c++) {
-                float w = latSlice.data[5 * lH * lW + r * lW + c];
-                float v = (w > 1e-6f) ? latSlice.data[4 * lH * lW + r * lW + c] / w : 0f;
-                lowfreqP[r][c] = v * LOWFREQ_STD + LOWFREQ_MEAN;
+                float w = latSlice.data[5 * lH * lW + pxLat];
+                float v = (w > 1e-6f) ? latSlice.data[4 * lH * lW + pxLat] / w : 0f;
+                lowRow[c] = v * LOWFREQ_STD + LOWFREQ_MEAN;
+                pxLat++;
             }
+        }
 
         float[][] newLowres = LaplacianUtils.laplacianDenoise(residualP, lowfreqP, sigma);
         float[][] elevP = LaplacianUtils.laplacianDecode(residualP, newLowres);
 
         int oi = i1 - pi1, oj = j1 - pj1, H = i2 - i1, W = j2 - j1;
         float[] flat = new float[H * W];
-        for (int r = 0; r < H; r++)
+        int pxFlat = 0;
+        for (int r = 0; r < H; r++) {
+            float[] elevRow = elevP[oi + r];
             for (int c = 0; c < W; c++) {
-                float es = elevP[oi + r][oj + c];
-                flat[r * W + c] = (float) (Math.signum(es) * es * es);
+                float es = elevRow[oj + c];
+                flat[pxFlat++] = es < 0 ? -(es * es) : (es * es);
             }
+        }
         return flat;
     }
 
@@ -652,9 +663,14 @@ public final class WorldPipeline implements AutoCloseable {
     static float[] flatten3D(float[][][] arr) {
         int C = arr.length, H = arr[0].length, W = arr[0][0].length;
         float[] out = new float[C * H * W];
-        for (int c = 0; c < C; c++)
-            for (int r = 0; r < H; r++)
-                System.arraycopy(arr[c][r], 0, out, c * H * W + r * W, W);
+        int off = 0;
+        for (int c = 0; c < C; c++) {
+            float[][] arrC = arr[c];
+            for (int r = 0; r < H; r++) {
+                System.arraycopy(arrC[r], 0, out, off, W);
+                off += W;
+            }
+        }
         return out;
     }
 
