@@ -13,13 +13,15 @@ public class TerrainDiffusionDensityFunction implements DensityFunction {
 
     public static final CodecHolder<TerrainDiffusionDensityFunction> CODEC_HOLDER = CodecHolder.of(CODEC);
 
-    /**
-     * Region side length and its log2, resolved once. {@code tile_size} is fixed for the
-     * JVM lifetime (config is read once at startup), so re-parsing it from the properties
-     * map on every density sample is pure overhead.
-     */
-    private static final int TILE_SIZE = TerrainDiffusionConfig.tileSize();
-    private static final int TILE_SHIFT = Integer.numberOfTrailingZeros(TILE_SIZE);
+    private int cachedTileSize = -1;
+    private int cachedTileShift = -1;
+
+    private void initTileSettings() {
+        if (cachedTileSize == -1) {
+            cachedTileSize = TerrainDiffusionConfig.tileSize();
+            cachedTileShift = Integer.numberOfTrailingZeros(cachedTileSize);
+        }
+    }
 
     @Override
     public double sample(DensityFunction.NoisePos pos) {
@@ -27,12 +29,13 @@ public class TerrainDiffusionDensityFunction implements DensityFunction {
     }
 
     public double compute(DensityFunction.NoisePos context) {
+        initTileSettings();
         int x = context.blockX();
         int z = context.blockZ();
         int y = context.blockY();
 
-        int tileSize = TILE_SIZE;
-        int tileShift = TILE_SHIFT;
+        int tileSize = cachedTileSize;
+        int tileShift = cachedTileShift;
 
         int tileX = x >> tileShift;
         int tileZ = z >> tileShift;
@@ -58,14 +61,12 @@ public class TerrainDiffusionDensityFunction implements DensityFunction {
         int blockStartX, blockStartZ, blockEndX, blockEndZ;
         HeightmapData data;
 
-        void update(int x, int z) {
-            if (x < blockStartX || x >= blockEndX) this.init(x, z);
-            if (z < blockStartZ || z >= blockEndZ) this.init(x, z);
+        void update(int x, int z, int tileSize, int tileShift) {
+            if (x < blockStartX || x >= blockEndX) this.init(x, z, tileSize, tileShift);
+            if (z < blockStartZ || z >= blockEndZ) this.init(x, z, tileSize, tileShift);
         }
 
-        void init(int x, int z) {
-            int tileSize = TILE_SIZE;
-            int tileShift = TILE_SHIFT;
+        void init(int x, int z, int tileSize, int tileShift) {
 
             int tileX = x >> tileShift;
             int tileZ = z >> tileShift;
@@ -84,32 +85,41 @@ public class TerrainDiffusionDensityFunction implements DensityFunction {
     public void fill(double[] densities, DensityFunction.EachApplier applier) {
         if (densities.length == 0) return;
 
+        initTileSettings();
         FillContext ctx = new FillContext();
         DensityFunction.NoisePos pos = applier.at(0);
         int x = pos.blockX();
         int z = pos.blockZ();
         int y = pos.blockY();
-        ctx.init(x, z);
+        ctx.init(x, z, cachedTileSize, cachedTileShift);
+
+        int lastX = Integer.MIN_VALUE;
+        int lastZ = Integer.MIN_VALUE;
+        int cachedTargetHeight = 0;
+        boolean hasData = false;
 
         for (int i = 0; i < densities.length; i++) {
             pos = applier.at(i);
             x = pos.blockX();
             z = pos.blockZ();
             y = pos.blockY();
-            ctx.update(x, z);
 
-            HeightmapData data = ctx.data;
-            if (data == null || data.heightmap == null) {
-                densities[i] = -y;
-                continue;
+            if (x != lastX || z != lastZ) {
+                ctx.update(x, z, cachedTileSize, cachedTileShift);
+                HeightmapData data = ctx.data;
+                if (data != null && data.heightmap != null) {
+                    int localX = Math.max(0, Math.min(data.width  - 1, x - ctx.blockStartX));
+                    int localZ = Math.max(0, Math.min(data.height - 1, z - ctx.blockStartZ));
+                    cachedTargetHeight = HeightConverter.convertToMinecraftHeight(data.heightmap[localZ][localX]);
+                    hasData = true;
+                } else {
+                    hasData = false;
+                }
+                lastX = x;
+                lastZ = z;
             }
 
-            int localX = Math.max(0, Math.min(data.width  - 1, x - ctx.blockStartX));
-            int localZ = Math.max(0, Math.min(data.height - 1, z - ctx.blockStartZ));
-
-            int targetHeight = HeightConverter
-                .convertToMinecraftHeight(data.heightmap[localZ][localX]);
-            densities[i] = targetHeight - y;
+            densities[i] = hasData ? (cachedTargetHeight - y) : -y;
         }
     }
 
