@@ -437,7 +437,8 @@ public final class ExplorerServer {
             float w   = slice.data[6 * H * W + i];
             float raw = (w > 1e-8f) ? slice.data[channel * H * W + i] / w : 0f;
             // Channels 0 (elev) and 1 (p5): signed-sqrt → real units via sign(v)*v^2
-            result[i] = (channel <= 1) ? (float) (Math.signum(raw) * raw * raw) : raw;
+            // Bolt optimization: manual signum logic avoids costly method call overhead in tight loop
+            result[i] = (channel <= 1) ? (raw < 0f ? -(raw * raw) : (raw * raw)) : raw;
         }
         return result;
     }
