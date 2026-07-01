@@ -488,35 +488,48 @@ public final class WorldPipeline implements AutoCloseable {
         // Residual slice (2, pH, pW)
         FloatTensor resSlice = residual.getSlice(new int[]{0, pi1, pj1}, new int[]{2, pi2, pj2});
         float[][] residualP = new float[pH][pW];
-        for (int r = 0; r < pH; r++)
+        int resArea = pH * pW;
+        int resOff = 0;
+        for (int r = 0; r < pH; r++) {
+            float[] resRow = residualP[r];
             for (int c = 0; c < pW; c++) {
-                float w = resSlice.data[pH * pW + r * pW + c];
-                float v = (w > 1e-6f) ? resSlice.data[r * pW + c] / w : 0f;
-                residualP[r][c] = v * RESIDUAL_STD + RESIDUAL_MEAN;
+                float w = resSlice.data[resArea + resOff];
+                float v = (w > 1e-6f) ? resSlice.data[resOff] / w : 0f;
+                resRow[c] = v * RESIDUAL_STD + RESIDUAL_MEAN;
+                resOff++;
             }
+        }
 
         // Latent slice (6, lH, lW)
         int lH = pH / lc, lW = pW / lc;
         FloatTensor latSlice = latents.getSlice(
                 new int[]{0, pi1 / lc, pj1 / lc}, new int[]{6, pi2 / lc, pj2 / lc});
         float[][] lowfreqP = new float[lH][lW];
-        for (int r = 0; r < lH; r++)
+        int latArea = lH * lW;
+        int latOff = 0;
+        for (int r = 0; r < lH; r++) {
+            float[] lowRow = lowfreqP[r];
             for (int c = 0; c < lW; c++) {
-                float w = latSlice.data[5 * lH * lW + r * lW + c];
-                float v = (w > 1e-6f) ? latSlice.data[4 * lH * lW + r * lW + c] / w : 0f;
-                lowfreqP[r][c] = v * LOWFREQ_STD + LOWFREQ_MEAN;
+                float w = latSlice.data[5 * latArea + latOff];
+                float v = (w > 1e-6f) ? latSlice.data[4 * latArea + latOff] / w : 0f;
+                lowRow[c] = v * LOWFREQ_STD + LOWFREQ_MEAN;
+                latOff++;
             }
+        }
 
         float[][] newLowres = LaplacianUtils.laplacianDenoise(residualP, lowfreqP, sigma);
         float[][] elevP = LaplacianUtils.laplacianDecode(residualP, newLowres);
 
         int oi = i1 - pi1, oj = j1 - pj1, H = i2 - i1, W = j2 - j1;
         float[] flat = new float[H * W];
-        for (int r = 0; r < H; r++)
+        int flatOff = 0;
+        for (int r = 0; r < H; r++) {
+            float[] elevRow = elevP[oi + r];
             for (int c = 0; c < W; c++) {
-                float es = elevP[oi + r][oj + c];
-                flat[r * W + c] = (float) (Math.signum(es) * es * es);
+                float es = elevRow[oj + c];
+                flat[flatOff++] = es < 0 ? -(es * es) : (es * es);
             }
+        }
         return flat;
     }
 
@@ -590,7 +603,9 @@ public final class WorldPipeline implements AutoCloseable {
         }
 
         // Bilinear upsample to native resolution
-        float[] climate = new float[5 * H * W];
+        int area = H * W;
+        float[] climate = new float[5 * area];
+        int climOff = 0;
         for (int r = 0; r < H; r++) {
             // fractional index into lbt/centralCoarse arrays (matches Python's u = (ii+0.5)/S - ci1 + 0.5)
             float gridY = (i1 + r + 0.5f) / S - ci1 + 0.5f;
@@ -620,13 +635,15 @@ public final class WorldPipeline implements AutoCloseable {
 
                 float tBase = w00 * lbt0_y0[x0] + w01 * lbt0_y0[x1] + w10 * lbt0_y1[x0] + w11 * lbt0_y1[x1];
                 float beta  = w00 * lbt1_y0[x0] + w01 * lbt1_y0[x1] + w10 * lbt1_y1[x0] + w11 * lbt1_y1[x1];
-                float tempReal = tBase + beta * Math.max(0f, elevFlat[r * W + c]);
+                float tempReal = tBase + beta * Math.max(0f, elevFlat[climOff]);
 
-                climate[r * W + c]             = tempReal;
-                climate[H * W + r * W + c]     = w00 * cc3_y0[x0] + w01 * cc3_y0[x1] + w10 * cc3_y1[x0] + w11 * cc3_y1[x1];
-                climate[2 * H * W + r * W + c] = w00 * cc4_y0[x0] + w01 * cc4_y0[x1] + w10 * cc4_y1[x0] + w11 * cc4_y1[x1];
-                climate[3 * H * W + r * W + c] = w00 * cc5_y0[x0] + w01 * cc5_y0[x1] + w10 * cc5_y1[x0] + w11 * cc5_y1[x1];
-                climate[4 * H * W + r * W + c] = beta;
+                climate[climOff]                = tempReal;
+                climate[area + climOff]         = w00 * cc3_y0[x0] + w01 * cc3_y0[x1] + w10 * cc3_y1[x0] + w11 * cc3_y1[x1];
+                climate[2 * area + climOff]     = w00 * cc4_y0[x0] + w01 * cc4_y0[x1] + w10 * cc4_y1[x0] + w11 * cc4_y1[x1];
+                climate[3 * area + climOff]     = w00 * cc5_y0[x0] + w01 * cc5_y0[x1] + w10 * cc5_y1[x0] + w11 * cc5_y1[x1];
+                climate[4 * area + climOff]     = beta;
+
+                climOff++;
             }
         }
         return climate;
