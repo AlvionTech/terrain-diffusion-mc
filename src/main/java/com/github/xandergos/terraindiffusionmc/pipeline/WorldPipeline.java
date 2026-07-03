@@ -515,7 +515,9 @@ public final class WorldPipeline implements AutoCloseable {
         for (int r = 0; r < H; r++)
             for (int c = 0; c < W; c++) {
                 float es = elevP[oi + r][oj + c];
-                flat[r * W + c] = (float) (Math.signum(es) * es * es);
+                // ⚡ Bolt: Inline Math.signum(es) * es * es to es < 0 ? -(es * es) : (es * es)
+                // This avoids the method call overhead in a tight loop and improves performance.
+                flat[r * W + c] = es < 0 ? -(es * es) : (es * es);
             }
         return flat;
     }
