@@ -88,28 +88,44 @@ public class TerrainDiffusionDensityFunction implements DensityFunction {
         DensityFunction.NoisePos pos = applier.at(0);
         int x = pos.blockX();
         int z = pos.blockZ();
-        int y = pos.blockY();
+        // Bolt Optimization: Cache 2D array lookups and coordinate conversions since typical fill()
+        // calls are for vertical columns where X and Z are constant.
+        int lastX = Integer.MAX_VALUE;
+        int lastZ = Integer.MAX_VALUE;
+        boolean hasData = false;
+        int cachedTargetHeight = 0;
+
         ctx.init(x, z);
 
         for (int i = 0; i < densities.length; i++) {
             pos = applier.at(i);
             x = pos.blockX();
             z = pos.blockZ();
-            y = pos.blockY();
-            ctx.update(x, z);
+            int y = pos.blockY();
 
-            HeightmapData data = ctx.data;
-            if (data == null || data.heightmap == null) {
-                densities[i] = -y;
-                continue;
+            if (x != lastX || z != lastZ) {
+                lastX = x;
+                lastZ = z;
+                ctx.update(x, z);
+
+                HeightmapData data = ctx.data;
+                if (data == null || data.heightmap == null) {
+                    hasData = false;
+                } else {
+                    hasData = true;
+                    int localX = Math.max(0, Math.min(data.width  - 1, x - ctx.blockStartX));
+                    int localZ = Math.max(0, Math.min(data.height - 1, z - ctx.blockStartZ));
+
+                    cachedTargetHeight = HeightConverter
+                        .convertToMinecraftHeight(data.heightmap[localZ][localX]);
+                }
             }
 
-            int localX = Math.max(0, Math.min(data.width  - 1, x - ctx.blockStartX));
-            int localZ = Math.max(0, Math.min(data.height - 1, z - ctx.blockStartZ));
-
-            int targetHeight = HeightConverter
-                .convertToMinecraftHeight(data.heightmap[localZ][localX]);
-            densities[i] = targetHeight - y;
+            if (!hasData) {
+                densities[i] = -y;
+            } else {
+                densities[i] = cachedTargetHeight - y;
+            }
         }
     }
 
