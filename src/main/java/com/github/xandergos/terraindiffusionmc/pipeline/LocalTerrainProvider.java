@@ -366,19 +366,91 @@ public final class LocalTerrainProvider {
         return result;
     }
 
+    /**
+     * Bolt Optimization: Multi-channel single-pass bilinear upsample.
+     * Prevents allocation of full-resolution intermediate arrays and repeated coordinate math.
+     * Extracts horizontal weights out of the inner loop and processes all 4 channels together.
+     */
     private static float[] upsampleClimate(float[] climNative, int nH, int nW,
                                             int cropI1, int cropJ1, int H, int W,
                                             int scale, int upH, int upW) {
         if (climNative == null) return null;
         float[] result = new float[4 * H * W];
-        for (int ch = 0; ch < 4; ch++) {
-            float[][] chNative = new float[nH][nW];
-            for (int r = 0; r < nH; r++)
-                System.arraycopy(climNative, ch * nH * nW + r * nW, chNative[r], 0, nW);
-            float[][] chUp = LaplacianUtils.bilinearResize(chNative, upH, upW);
-            for (int r = 0; r < H; r++)
-                for (int c = 0; c < W; c++)
-                    result[ch * H * W + r * W + c] = chUp[cropI1 + r][cropJ1 + c];
+
+        float scaleY = (float) nH / upH;
+        float scaleX = (float) nW / upW;
+
+        int[] c0Arr = new int[W];
+        int[] c1Arr = new int[W];
+        float[] wcArr = new float[W];
+        float[] invWcArr = new float[W];
+
+        for (int c = 0; c < W; c++) {
+            int dstC = cropJ1 + c;
+            float srcC = ((dstC + 0.5f) * scaleX) - 0.5f;
+            int c0 = (int) srcC;
+            if (srcC < 0 && srcC != c0) c0--;
+            int c1 = c0 + 1;
+            float wc = srcC - c0;
+
+            c0Arr[c] = c0 < 0 ? 0 : (c0 >= nW ? nW - 1 : c0);
+            c1Arr[c] = c1 < 0 ? 0 : (c1 >= nW ? nW - 1 : c1);
+            wcArr[c] = wc;
+            invWcArr[c] = 1.0f - wc;
+        }
+
+        int nArea = nH * nW;
+        int resArea = H * W;
+
+        for (int r = 0; r < H; r++) {
+            int dstR = cropI1 + r;
+            float srcR = ((dstR + 0.5f) * scaleY) - 0.5f;
+            int r0 = (int) srcR;
+            if (srcR < 0 && srcR != r0) r0--;
+            int r1 = r0 + 1;
+            float wr = srcR - r0;
+            float invWr = 1.0f - wr;
+
+            r0 = r0 < 0 ? 0 : (r0 >= nH ? nH - 1 : r0);
+            r1 = r1 < 0 ? 0 : (r1 >= nH ? nH - 1 : r1);
+
+            int outOffset0 = 0 * resArea + r * W;
+            int outOffset1 = 1 * resArea + r * W;
+            int outOffset2 = 2 * resArea + r * W;
+            int outOffset3 = 3 * resArea + r * W;
+
+            int base00 = 0 * nArea + r0 * nW;
+            int base01 = 0 * nArea + r1 * nW;
+            int base10 = 1 * nArea + r0 * nW;
+            int base11 = 1 * nArea + r1 * nW;
+            int base20 = 2 * nArea + r0 * nW;
+            int base21 = 2 * nArea + r1 * nW;
+            int base30 = 3 * nArea + r0 * nW;
+            int base31 = 3 * nArea + r1 * nW;
+
+            for (int c = 0; c < W; c++) {
+                int c0 = c0Arr[c];
+                int c1 = c1Arr[c];
+                float wc = wcArr[c];
+                float invWc = invWcArr[c];
+
+                float w00 = invWr * invWc;
+                float w01 = invWr * wc;
+                float w10 = wr * invWc;
+                float w11 = wr * wc;
+
+                result[outOffset0 + c] = w00 * climNative[base00 + c0] + w01 * climNative[base00 + c1] +
+                                         w10 * climNative[base01 + c0] + w11 * climNative[base01 + c1];
+
+                result[outOffset1 + c] = w00 * climNative[base10 + c0] + w01 * climNative[base10 + c1] +
+                                         w10 * climNative[base11 + c0] + w11 * climNative[base11 + c1];
+
+                result[outOffset2 + c] = w00 * climNative[base20 + c0] + w01 * climNative[base20 + c1] +
+                                         w10 * climNative[base21 + c0] + w11 * climNative[base21 + c1];
+
+                result[outOffset3 + c] = w00 * climNative[base30 + c0] + w01 * climNative[base30 + c1] +
+                                         w10 * climNative[base31 + c0] + w11 * climNative[base31 + c1];
+            }
         }
         return result;
     }
