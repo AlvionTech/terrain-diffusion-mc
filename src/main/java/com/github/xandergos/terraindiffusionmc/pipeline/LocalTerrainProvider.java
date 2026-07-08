@@ -371,14 +371,95 @@ public final class LocalTerrainProvider {
                                             int scale, int upH, int upW) {
         if (climNative == null) return null;
         float[] result = new float[4 * H * W];
-        for (int ch = 0; ch < 4; ch++) {
-            float[][] chNative = new float[nH][nW];
-            for (int r = 0; r < nH; r++)
-                System.arraycopy(climNative, ch * nH * nW + r * nW, chNative[r], 0, nW);
-            float[][] chUp = LaplacianUtils.bilinearResize(chNative, upH, upW);
-            for (int r = 0; r < H; r++)
-                for (int c = 0; c < W; c++)
-                    result[ch * H * W + r * W + c] = chUp[cropI1 + r][cropJ1 + c];
+
+        float scaleY = (float) nH / upH;
+        float scaleX = (float) nW / upW;
+
+        int[] c0Arr = new int[W];
+        int[] c1Arr = new int[W];
+        float[] wcArr = new float[W];
+        float[] invWcArr = new float[W];
+
+        for (int c = 0; c < W; c++) {
+            int upC = cropJ1 + c;
+            float srcC = ((upC + 0.5f) * scaleX) - 0.5f;
+            int c0 = (int) srcC;
+            if (srcC < 0 && srcC != c0) c0--;
+            int c1 = c0 + 1;
+            float wc = srcC - c0;
+
+            c0 = c0 < 0 ? 0 : (c0 >= nW ? nW - 1 : c0);
+            c1 = c1 < 0 ? 0 : (c1 >= nW ? nW - 1 : c1);
+
+            c0Arr[c] = c0;
+            c1Arr[c] = c1;
+            wcArr[c] = wc;
+            invWcArr[c] = 1.0f - wc;
+        }
+
+        int ch0Offset = 0;
+        int ch1Offset = nH * nW;
+        int ch2Offset = 2 * nH * nW;
+        int ch3Offset = 3 * nH * nW;
+
+        for (int r = 0; r < H; r++) {
+            int upR = cropI1 + r;
+            float srcR = ((upR + 0.5f) * scaleY) - 0.5f;
+            int r0 = (int) srcR;
+            if (srcR < 0 && srcR != r0) r0--;
+            int r1 = r0 + 1;
+            float wr = srcR - r0;
+
+            r0 = r0 < 0 ? 0 : (r0 >= nH ? nH - 1 : r0);
+            r1 = r1 < 0 ? 0 : (r1 >= nH ? nH - 1 : r1);
+
+            int r0Offset = r0 * nW;
+            int r1Offset = r1 * nW;
+
+            float invWr = 1.0f - wr;
+
+            for (int c = 0; c < W; c++) {
+                int c0 = c0Arr[c];
+                int c1 = c1Arr[c];
+                float wc = wcArr[c];
+                float invWc = invWcArr[c];
+
+                float w00 = invWr * invWc;
+                float w01 = invWr * wc;
+                float w10 = wr * invWc;
+                float w11 = wr * wc;
+
+                int i00 = r0Offset + c0;
+                int i01 = r0Offset + c1;
+                int i10 = r1Offset + c0;
+                int i11 = r1Offset + c1;
+
+                int outIdx = r * W + c;
+
+                // Channel 0
+                result[outIdx] = w00 * climNative[ch0Offset + i00]
+                               + w01 * climNative[ch0Offset + i01]
+                               + w10 * climNative[ch0Offset + i10]
+                               + w11 * climNative[ch0Offset + i11];
+
+                // Channel 1
+                result[H * W + outIdx] = w00 * climNative[ch1Offset + i00]
+                                       + w01 * climNative[ch1Offset + i01]
+                                       + w10 * climNative[ch1Offset + i10]
+                                       + w11 * climNative[ch1Offset + i11];
+
+                // Channel 2
+                result[2 * H * W + outIdx] = w00 * climNative[ch2Offset + i00]
+                                           + w01 * climNative[ch2Offset + i01]
+                                           + w10 * climNative[ch2Offset + i10]
+                                           + w11 * climNative[ch2Offset + i11];
+
+                // Channel 3
+                result[3 * H * W + outIdx] = w00 * climNative[ch3Offset + i00]
+                                           + w01 * climNative[ch3Offset + i01]
+                                           + w10 * climNative[ch3Offset + i10]
+                                           + w11 * climNative[ch3Offset + i11];
+            }
         }
         return result;
     }
